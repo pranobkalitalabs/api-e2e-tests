@@ -19,7 +19,8 @@ Guidelines and mandatory rules for coding agents working in `api-e2e-tests`.
 - **Secret Redaction**: Never log raw `Authorization`, `X-Api-Key`, `Cookie`, or `Set-Cookie` headers or credentials.
 - **Test Lifecycle Logging**: All functional E2E test classes must extend `BaseE2ETest` so `TestLoggingExtension` logs `START` / `PASS` / `FAIL` with elapsed time and `testName` in MDC.
 
-## Mandatory Verification & Docs Rules
+## Mandatory Verification, CI & Docs Rules
 - **Compile, Package & Test Before Finishing**: Always run `mvn -B test-compile` (and `mvn -B package -DskipTests` when `src/main` changes) after code changes. When a local target API is reachable at `BASE_URL`, run `mvn -B test` and a quick Gatling smoke run to verify end-to-end behavior.
 - **No Unverified Contract Assumptions**: Keep DTO records (`@JsonIgnoreProperties(ignoreUnknown = true)`) and assertions aligned with the target service's documented OpenAPI / HTTP contract.
-- **Keep Docs in Sync**: Whenever you add or change packages, environment variables, JUnit tags/suites, Gatling simulations, or workflow inputs, update `README.md` in the same change.
+- **Keep CI Workflows Minimal & Separated**: Keep `.github/workflows/ci.yml` lightweight for `push`/`pull_request` build and packaging checks, and `.github/workflows/e2e-gate.yml` for live-environment `workflow_dispatch`/`workflow_call` promotion gates. Never hardcode environment URLs or secrets in YAML.
+- **Keep Docs in Sync**: Whenever you add or change packages, environment variables, JUnit tags/suites, Gatling simulations, or GitHub Actions workflows/inputs, update `README.md` in the same change.

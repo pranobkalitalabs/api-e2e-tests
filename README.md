@@ -101,13 +101,25 @@ BASE_URL=http://localhost:8080 LOAD_USERS=20 \
 - Gatling HTML reports: `target/gatling/`
 - Structured E2E file logs (with `testName` & `requestId` MDC): `target/logs/e2e-test.log`
 
-## CI/CD Promotion Gate (GitHub Actions)
-`.github/workflows/e2e-gate.yml` supports both manual `workflow_dispatch` and reusable `workflow_call`:
+## CI/CD & GitHub Actions
+
+This repository uses two minimal, single-purpose workflows under `.github/workflows/`:
+
+| Workflow | Trigger | Purpose |
+| :--- | :--- | :--- |
+| [ci.yml](.github/workflows/ci.yml) | `push` & `pull_request` to `main` | Verifies Java 21 compilation (`src/main` + `src/test` + Gatling) and packages the reusable SDK JAR (`mvn -B clean test-compile package -DskipTests`). |
+| [e2e-gate.yml](.github/workflows/e2e-gate.yml) | `workflow_dispatch` & `workflow_call` | Runs functional E2E tests (`mvn -B test`) and optional Gatling simulations (`mvn -B gatling:test`) against a live `base_url`, uploading Surefire reports, logs (`target/logs`), and Gatling HTML reports as artifacts. |
+
+### Manual Run (GitHub Actions UI)
+Open **Actions → E2E & Load Promotion Gate → Run workflow**, and provide `base_url` (plus optional `run_load_tests` and `load_users`).
+
+### Reusable Promotion Gate (`workflow_call`)
+Invoke from a service repository's deployment workflow after deploying to dev/staging:
 
 ```yaml
 jobs:
   e2e-gate:
-    uses: <owner>/api-e2e-tests/.github/workflows/e2e-gate.yml@main
+    uses: pranobkalitalabs/api-e2e-tests/.github/workflows/e2e-gate.yml@main
     with:
       base_url: https://ledger-dev.example.com
       run_load_tests: true
