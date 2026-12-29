@@ -1,0 +1,115 @@
+# api-e2e-tests
+
+Production-style, **100% black-box** HTTP API E2E framework, reusable service SDKs, and Gatling load-testing suite targeting `ledger-api` (and structured to scale to additional microservices). Designed both to be **packaged as a shareable JAR** (`src/main`) and executed as a reusable **CI/CD Dev → Prod promotion gate** (`src/test`) against any deployed `BASE_URL`.
+
+## Tech Stack
+- **Java 21** & **Maven**
+- **SLF4J + Logback** (structured MDC-correlated console + file logging with secret redaction)
+- **JUnit 5 + JUnit Platform Suites** + **REST Assured 6.0.0** + **AssertJ** (functional E2E suites)
+- **Gatling Java DSL** (`gatling-maven-plugin`) (load & concurrency simulations with SLA assertions)
+- Zero Spring, JPA, or database imports — strictly HTTP.
+
+## Project Layout
+```text
+src/
+├── main/                                        # Reusable, packageable framework & service SDKs
+│   ├── java/com/pranobkalita/e2e/
+│   │   ├── core/
+│   │   │   ├── config/                          # TestConfig, EnvironmentProfile
+│   │   │   ├── http/                            # RequestSpecFactory, CorrelationIdFilter, HttpLoggingFilter, JsonMapperFactory
+│   │   │   ├── model/                           # Shared ProblemDetailResponse (RFC 7807)
+│   │   │   └── util/                            # IdGenerator (ISO-20022 safe), RetryUtils
+│   │   └── ledger/
+│   │       ├── client/                          # LedgerApiClient, LedgerEndpoints
+│   │       ├── factory/                         # LedgerDataFactory
+│   │       └── model/
+│   │           ├── request/                     # Request record DTOs
+│   │           └── response/                    # Response record DTOs
+│   └── resources/
+│       └── logback.xml                          # MDC-aware console + target/logs/e2e-test.log appender
+└── test/                                        # Executable tests, suites, runners & Gatling simulations
+    ├── java/com/pranobkalita/e2e/
+    │   ├── runner/                              # BaseE2ETest, TestLoggingExtension, TestTags, SmokeTestSuite, FullRegressionSuite
+    │   └── ledger/
+    │       ├── functional/                      # HealthAndObservabilityE2ETest, LedgerJourneyE2ETest, LedgerNegativeRulesE2ETest
+    │       └── load/                            # TransferLoadSimulation, HotAccountContentionSimulation
+    └── resources/
+        └── junit-platform.properties
+```
+
+## Configuration (Environment Variables)
+All variables can be passed via environment variables or `-D<NAME>=<value>` JVM system properties (system properties take precedence):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TEST_ENV` | `LOCAL` | Environment profile (`LOCAL`, `DEV`, `STAGING`, `PROD`) |
+| `BASE_URL` | `http://localhost:8080` | Target API base URL (trailing slash optional) |
+| `LOG_LEVEL` | `INFO` | SLF4J log level for `com.pranobkalita.e2e` (`INFO`, `DEBUG`, `WARN`) |
+| `LOG_HTTP_BODIES` | `false` | Force logging redacted HTTP headers/bodies at `DEBUG` |
+| `LOAD_USERS` | `10` | Virtual users for Gatling simulations |
+| `LOAD_DURATION_SECONDS` | `30` | Ramp duration (seconds) for `TransferLoadSimulation` |
+| `LOAD_P95_SLA_MS` | `500` | Max p95 response time (ms) SLA assertion |
+| `LOAD_MAX_FAILURE_PERCENT` | `0.0` | Max allowed failed request percentage |
+| `CONNECT_TIMEOUT_MS` | `5000` | HTTP connection timeout (ms) |
+| `SOCKET_TIMEOUT_MS` | `15000` | HTTP socket/read timeout (ms) |
+
+## Running Locally
+
+### 1. Compile & Package Reusable SDK JAR
+```bash
+mvn -B package -DskipTests
+```
+
+### 2. Functional E2E Suite
+Run all functional E2E tests:
+```bash
+BASE_URL=http://localhost:8080 mvn -B test
+```
+
+Run only fast smoke tests (by JUnit tag or `@Suite`):
+```bash
+BASE_URL=http://localhost:8080 mvn -B test -Dgroups=smoke
+# or
+BASE_URL=http://localhost:8080 mvn -B test -Dtest=SmokeTestSuite
+```
+
+Run with verbose HTTP request/response debug logging:
+```bash
+LOG_LEVEL=DEBUG BASE_URL=http://localhost:8080 mvn -B test
+```
+
+### 3. Gatling Load & Concurrency Suite
+Run all simulations:
+```bash
+BASE_URL=http://localhost:8080 LOAD_USERS=10 LOAD_DURATION_SECONDS=15 mvn -B gatling:test
+```
+
+Run a single simulation:
+```bash
+BASE_URL=http://localhost:8080 LOAD_USERS=5 LOAD_DURATION_SECONDS=10 \
+  mvn -B gatling:test -Dgatling.simulationClass=com.pranobkalita.e2e.ledger.load.TransferLoadSimulation
+```
+
+Run only the hot-account contention simulation:
+```bash
+BASE_URL=http://localhost:8080 LOAD_USERS=20 \
+  mvn -B gatling:test -Dgatling.simulationClass=com.pranobkalita.e2e.ledger.load.HotAccountContentionSimulation
+```
+
+### Reports & Logs
+- Surefire reports: `target/surefire-reports/`
+- Gatling HTML reports: `target/gatling/`
+- Structured E2E file logs (with `testName` & `requestId` MDC): `target/logs/e2e-test.log`
+
+## CI/CD Promotion Gate (GitHub Actions)
+`.github/workflows/e2e-gate.yml` supports both manual `workflow_dispatch` and reusable `workflow_call`:
+
+```yaml
+jobs:
+  e2e-gate:
+    uses: <owner>/api-e2e-tests/.github/workflows/e2e-gate.yml@main
+    with:
+      base_url: https://ledger-dev.example.com
+      run_load_tests: true
+      load_users: 10
+```

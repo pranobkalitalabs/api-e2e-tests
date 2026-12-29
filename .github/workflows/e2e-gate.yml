@@ -1,0 +1,78 @@
+name: E2E & Load Promotion Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Target API base URL (e.g. https://ledger-dev.example.com)
+        required: true
+        type: string
+      run_load_tests:
+        description: Run Gatling load and contention simulations
+        required: false
+        default: true
+        type: boolean
+      load_users:
+        description: Virtual users for Gatling simulations
+        required: false
+        default: 10
+        type: number
+  workflow_call:
+    inputs:
+      base_url:
+        description: Target API base URL
+        required: true
+        type: string
+      run_load_tests:
+        description: Run Gatling load and contention simulations
+        required: false
+        default: true
+        type: boolean
+      load_users:
+        description: Virtual users for Gatling simulations
+        required: false
+        default: 10
+        type: number
+
+jobs:
+  e2e-gate:
+    runs-on: ubuntu-latest
+    env:
+      BASE_URL: ${{ inputs.base_url }}
+      LOAD_USERS: ${{ inputs.load_users }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run functional E2E suite
+        run: mvn -B test
+
+      - name: Run Gatling load & contention suite
+        if: ${{ inputs.run_load_tests }}
+        run: mvn -B gatling:test
+
+      - name: Upload Surefire test reports & logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports-and-logs
+          path: |
+            target/surefire-reports
+            target/logs
+          if-no-files-found: ignore
+
+      - name: Upload Gatling HTML reports
+        if: always() && inputs.run_load_tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: gatling-reports
+          path: target/gatling
+          if-no-files-found: ignore
