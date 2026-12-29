@@ -1,0 +1,12 @@
+.git/
+.github/
+.allure/
+.vscode/
+.idea/
+target/
+*.iml
+*.log
+.DS_Store
+.env
+.env.*
+reporting-labs.history.json

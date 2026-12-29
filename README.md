@@ -96,10 +96,35 @@ BASE_URL=http://localhost:8080 LOAD_USERS=20 \
   mvn -B gatling:test -Dgatling.simulationClass=com.pranobkalita.e2e.ledger.load.HotAccountContentionSimulation
 ```
 
+### 4. Running in Docker (Local, Docker Compose, GKE / Cloud Run Jobs)
+Build the image (pre-caches Maven dependencies and pre-compiles classes):
+```bash
+docker build -t api-e2e-tests .
+```
+
+Run functional E2E tests + generate Allure & Reporting Labs reports into local `./reports`:
+```bash
+docker run --rm \
+  -e BASE_URL=http://host.docker.internal:8080 \
+  -v "$(pwd)/reports:/app/target" \
+  api-e2e-tests
+```
+
+Run only smoke tests or Gatling simulations in Docker:
+```bash
+docker run --rm -e BASE_URL=http://host.docker.internal:8080 api-e2e-tests mvn -B test -Dgroups=smoke
+docker run --rm -e BASE_URL=http://host.docker.internal:8080 -e LOAD_USERS=10 -v "$(pwd)/reports:/app/target" api-e2e-tests mvn -B gatling:test
+```
+
 ### Reports & Logs
-- Surefire reports: `target/surefire-reports/`
-- Gatling HTML reports: `target/gatling/`
-- Structured E2E file logs (with `testName` & `requestId` MDC): `target/logs/e2e-test.log`
+
+| Report | Output Path | How to Generate / Open |
+| :--- | :--- | :--- |
+| **Reporting Labs** (HTML + PDF) | `target/reporting-labs/index.html` & `target/reporting-labs/report.pdf` | Generated automatically on every `mvn -B test` run. Single-file HTML + print-ready PDF with JUnit 5 results and REST Assured API logs — open directly in any browser (no server required). |
+| **Allure Report** (Single-File HTML) | `target/allure-report/index.html` | Run `mvn -B test allure:report` (configured with `<singleFile>true</singleFile>` so `index.html` opens directly in any browser without CORS issues, with embedded HTTP request/response attachments and environment metadata). Use `mvn allure:serve` for live local serving. |
+| **Gatling Load Reports** | `target/gatling/<simulation>/index.html` | Generated automatically on `mvn -B gatling:test`. |
+| **Surefire XML/TXT Reports** | `target/surefire-reports/` | Generated automatically on `mvn -B test`. |
+| **Structured E2E Logs** | `target/logs/e2e-test.log` | SLF4J + Logback output correlated with `testName` and `requestId` MDC fields. |
 
 ## CI/CD & GitHub Actions
 

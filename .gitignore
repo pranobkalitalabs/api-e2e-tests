@@ -1,4 +1,6 @@
 target/
+.allure/
+reporting-labs.history.json
 .env
 .env.*
 .DS_Store

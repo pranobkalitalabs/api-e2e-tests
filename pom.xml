@@ -22,11 +22,33 @@
         <jackson.version>2.18.3</jackson.version>
         <slf4j.version>2.0.16</slf4j.version>
         <logback.version>1.5.16</logback.version>
+        <allure.version>2.29.1</allure.version>
+        <allure-maven.version>2.15.2</allure-maven.version>
+        <reporting-labs.version>0.1.38</reporting-labs.version>
         <gatling.version>3.13.5</gatling.version>
         <gatling-maven-plugin.version>4.14.0</gatling-maven-plugin.version>
         <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.qameta.allure</groupId>
+                <artifactId>allure-bom</artifactId>
+                <version>${allure.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- Reusable core framework & service SDK dependencies (src/main) -->
@@ -83,6 +105,32 @@
             <version>${gatling.version}</version>
             <scope>test</scope>
         </dependency>
+
+        <!-- Allure Reporting (JUnit 5 + REST Assured attachments) -->
+        <dependency>
+            <groupId>io.qameta.allure</groupId>
+            <artifactId>allure-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.qameta.allure</groupId>
+            <artifactId>allure-rest-assured</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Reporting Labs (Single-file HTML report for JUnit 5 + REST Assured) -->
+        <dependency>
+            <groupId>dev.reportinglabs</groupId>
+            <artifactId>reporting-labs-junit5</artifactId>
+            <version>${reporting-labs.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.reportinglabs</groupId>
+            <artifactId>reporting-labs-rest-assured</artifactId>
+            <version>${reporting-labs.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -101,6 +149,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${maven-surefire-plugin.version}</version>
                 <configuration>
+                    <systemPropertyVariables>
+                        <allure.results.directory>${project.build.directory}/allure-results</allure.results.directory>
+                    </systemPropertyVariables>
                     <includes>
                         <include>**/*E2ETest.java</include>
                         <include>**/*Test.java</include>
@@ -109,6 +160,17 @@
                         <exclude>**/*Simulation.java</exclude>
                         <exclude>**/*Suite.java</exclude>
                     </excludes>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>io.qameta.allure</groupId>
+                <artifactId>allure-maven</artifactId>
+                <version>${allure-maven.version}</version>
+                <configuration>
+                    <resultsDirectory>${project.build.directory}/allure-results</resultsDirectory>
+                    <reportDirectory>${project.build.directory}/allure-report</reportDirectory>
+                    <singleFile>true</singleFile>
                 </configuration>
             </plugin>
 

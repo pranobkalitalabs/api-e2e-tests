@@ -55,16 +55,22 @@ jobs:
       - name: Run functional E2E suite
         run: mvn -B test
 
+      - name: Generate Allure HTML report
+        if: always()
+        run: mvn -B allure:report
+
       - name: Run Gatling load & contention suite
         if: ${{ inputs.run_load_tests }}
         run: mvn -B gatling:test
 
-      - name: Upload Surefire test reports & logs
+      - name: Upload test reports & logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports-and-logs
+          name: e2e-reports-and-logs
           path: |
+            target/reporting-labs
+            target/allure-report
             target/surefire-reports
             target/logs
           if-no-files-found: ignore
