@@ -4,12 +4,16 @@ import com.pranobkalita.e2e.core.http.RequestSpecFactory;
 import com.pranobkalita.e2e.ledger.factory.LedgerDataFactory;
 import com.pranobkalita.e2e.ledger.model.request.CreateAccountRequest;
 import com.pranobkalita.e2e.ledger.model.request.CreateTransferRequest;
+import com.pranobkalita.e2e.ledger.model.request.LoginRequest;
+import com.pranobkalita.e2e.ledger.model.request.RegisterRequest;
 import com.pranobkalita.e2e.ledger.model.request.ReverseJournalEntryRequest;
 import com.pranobkalita.e2e.ledger.model.request.UpdateAccountStatusRequest;
 import com.pranobkalita.e2e.ledger.model.response.AccountResponse;
+import com.pranobkalita.e2e.ledger.model.response.AuthResponse;
 import com.pranobkalita.e2e.ledger.model.response.JournalEntryResponse;
 import com.pranobkalita.e2e.ledger.model.response.PagedPostingsResponse;
 import com.pranobkalita.e2e.ledger.model.response.TransferResponse;
+import com.pranobkalita.e2e.ledger.model.response.UserProfileResponse;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import org.slf4j.Logger;
@@ -20,7 +24,8 @@ import java.util.UUID;
 import static io.restassured.RestAssured.given;
 
 /**
- * Reusable black-box HTTP client for {@code ledger-api}.
+ * Reusable black-box HTTP client for {@code ledger-api}, supporting both unauthenticated
+ * and Bearer-JWT-authenticated user-scoped instances.
  */
 public final class LedgerApiClient {
 
@@ -29,38 +34,118 @@ public final class LedgerApiClient {
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     public static final String IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed";
 
+    private final String bearerToken;
+
+    public LedgerApiClient() {
+        this(null);
+    }
+
+    public LedgerApiClient(String bearerToken) {
+        this.bearerToken = bearerToken;
+    }
+
+    /**
+     * Returns a new client instance scoped to the given Bearer JWT access token.
+     */
+    public LedgerApiClient authenticatedAs(String accessToken) {
+        return new LedgerApiClient(accessToken);
+    }
+
+    /**
+     * Registers a fresh isolated local user and returns a client authenticated as that user.
+     */
+    public LedgerApiClient registerAndAuthenticate(String emailPrefix, String fullName) {
+        AuthResponse auth = register(LedgerDataFactory.registerUser(emailPrefix, fullName));
+        return authenticatedAs(auth.accessToken());
+    }
+
+    private RequestSpecification spec() {
+        return RequestSpecFactory.withBearerToken(bearerToken);
+    }
+
+    private RequestSpecification spec(String requestId) {
+        return RequestSpecFactory.withBearerTokenAndRequestId(bearerToken, requestId);
+    }
+
+    // ---- Health & Observability ----
+
     public Response getHealth() {
-        return given()
-                .spec(RequestSpecFactory.defaultSpec())
-                .when()
-                .get(LedgerEndpoints.HEALTH);
+        return given().spec(spec()).when().get(LedgerEndpoints.HEALTH);
     }
 
     public Response getHealth(String requestId) {
-        return given()
-                .spec(RequestSpecFactory.withRequestId(requestId))
-                .when()
-                .get(LedgerEndpoints.HEALTH);
+        return given().spec(spec(requestId)).when().get(LedgerEndpoints.HEALTH);
     }
 
     public Response getReadiness() {
-        return given()
-                .spec(RequestSpecFactory.defaultSpec())
-                .when()
-                .get(LedgerEndpoints.READINESS);
+        return given().spec(spec()).when().get(LedgerEndpoints.READINESS);
     }
 
     public Response getPrometheusMetrics() {
+        return given().spec(spec()).accept("text/plain").when().get(LedgerEndpoints.PROMETHEUS);
+    }
+
+    // ---- Authentication ----
+
+    public Response registerRaw(RegisterRequest request) {
         return given()
                 .spec(RequestSpecFactory.defaultSpec())
-                .accept("text/plain")
+                .body(request)
                 .when()
-                .get(LedgerEndpoints.PROMETHEUS);
+                .post(LedgerEndpoints.AUTH_REGISTER);
+    }
+
+    public AuthResponse register(RegisterRequest request) {
+        AuthResponse auth = registerRaw(request)
+                .then()
+                .statusCode(201)
+                .extract()
+                .as(AuthResponse.class);
+        log.debug("Registered local user email={} id={}", request.email(), auth.user() != null ? auth.user().id() : null);
+        return auth;
+    }
+
+    public Response loginRaw(LoginRequest request) {
+        return given()
+                .spec(RequestSpecFactory.defaultSpec())
+                .body(request)
+                .when()
+                .post(LedgerEndpoints.AUTH_LOGIN);
+    }
+
+    public AuthResponse login(LoginRequest request) {
+        return loginRaw(request)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(AuthResponse.class);
+    }
+
+    public Response getMeRaw() {
+        return given().spec(spec()).when().get(LedgerEndpoints.AUTH_ME);
+    }
+
+    public UserProfileResponse getMe() {
+        return getMeRaw()
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(UserProfileResponse.class);
+    }
+
+    // ---- Accounts ----
+
+    public Response listAccountsRaw() {
+        return given().spec(spec()).when().get(LedgerEndpoints.ACCOUNTS);
+    }
+
+    public Response listAccountsRaw(String requestId) {
+        return given().spec(spec(requestId)).when().get(LedgerEndpoints.ACCOUNTS);
     }
 
     public Response createAccountRaw(CreateAccountRequest request) {
         return given()
-                .spec(RequestSpecFactory.defaultSpec())
+                .spec(spec())
                 .body(request)
                 .when()
                 .post(LedgerEndpoints.ACCOUNTS);
@@ -78,17 +163,11 @@ public final class LedgerApiClient {
     }
 
     public Response getAccountRaw(UUID accountId) {
-        return given()
-                .spec(RequestSpecFactory.defaultSpec())
-                .when()
-                .get(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
+        return given().spec(spec()).when().get(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
     }
 
     public Response getAccountRaw(UUID accountId, String requestId) {
-        return given()
-                .spec(RequestSpecFactory.withRequestId(requestId))
-                .when()
-                .get(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
+        return given().spec(spec(requestId)).when().get(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
     }
 
     public AccountResponse getAccount(UUID accountId) {
@@ -101,7 +180,7 @@ public final class LedgerApiClient {
 
     public Response updateAccountStatusRaw(UUID accountId, String status) {
         return given()
-                .spec(RequestSpecFactory.defaultSpec())
+                .spec(spec())
                 .body(new UpdateAccountStatusRequest(status))
                 .when()
                 .patch(LedgerEndpoints.ACCOUNT_STATUS, accountId);
@@ -117,7 +196,7 @@ public final class LedgerApiClient {
 
     public Response getAccountPostingsRaw(UUID accountId, int page, int size) {
         return given()
-                .spec(RequestSpecFactory.defaultSpec())
+                .spec(spec())
                 .queryParam("page", page)
                 .queryParam("size", size)
                 .when()
@@ -132,14 +211,16 @@ public final class LedgerApiClient {
                 .as(PagedPostingsResponse.class);
     }
 
+    // ---- Transfers & Journal Entries ----
+
     public Response createTransferRaw(String idempotencyKey, CreateTransferRequest request) {
-        RequestSpecification spec = given()
-                .spec(RequestSpecFactory.defaultSpec())
+        RequestSpecification reqSpec = given()
+                .spec(spec())
                 .body(request);
         if (idempotencyKey != null) {
-            spec.header(IDEMPOTENCY_KEY_HEADER, idempotencyKey);
+            reqSpec.header(IDEMPOTENCY_KEY_HEADER, idempotencyKey);
         }
-        return spec.when().post(LedgerEndpoints.TRANSFERS);
+        return reqSpec.when().post(LedgerEndpoints.TRANSFERS);
     }
 
     public TransferResponse createTransfer(String idempotencyKey, CreateTransferRequest request) {
@@ -153,10 +234,7 @@ public final class LedgerApiClient {
     }
 
     public Response getJournalEntryRaw(UUID journalEntryId) {
-        return given()
-                .spec(RequestSpecFactory.defaultSpec())
-                .when()
-                .get(LedgerEndpoints.JOURNAL_ENTRY_BY_ID, journalEntryId);
+        return given().spec(spec()).when().get(LedgerEndpoints.JOURNAL_ENTRY_BY_ID, journalEntryId);
     }
 
     public JournalEntryResponse getJournalEntry(UUID journalEntryId) {
@@ -168,13 +246,13 @@ public final class LedgerApiClient {
     }
 
     public Response reverseJournalEntryRaw(UUID journalEntryId, String idempotencyKey, String reason) {
-        RequestSpecification spec = given()
-                .spec(RequestSpecFactory.defaultSpec())
+        RequestSpecification reqSpec = given()
+                .spec(spec())
                 .body(new ReverseJournalEntryRequest(reason));
         if (idempotencyKey != null) {
-            spec.header(IDEMPOTENCY_KEY_HEADER, idempotencyKey);
+            reqSpec.header(IDEMPOTENCY_KEY_HEADER, idempotencyKey);
         }
-        return spec.when().post(LedgerEndpoints.JOURNAL_ENTRY_REVERSE, journalEntryId);
+        return reqSpec.when().post(LedgerEndpoints.JOURNAL_ENTRY_REVERSE, journalEntryId);
     }
 
     public JournalEntryResponse reverseJournalEntry(UUID journalEntryId, String idempotencyKey, String reason) {

@@ -101,9 +101,10 @@ class HealthAndObservabilityE2ETest extends BaseE2ETest {
         StepLogger.param("expectedMetrics", "ledger_accounts_total, ledger_transfers_posted_total");
 
         StepLogger.step("Given at least one isolated account pair and posted transfer exist", () -> {
-            AccountResponse src = client.createAccount("USD", 1_000L, "e2e-metrics-src");
-            AccountResponse dst = client.createAccount("USD", 0L, "e2e-metrics-dst");
-            client.createTransfer(
+            LedgerApiClient authed = client.registerAndAuthenticate("metrics", "Metrics Probe User");
+            AccountResponse src = authed.createAccount("USD", 1_000L, "e2e-metrics-src");
+            AccountResponse dst = authed.createAccount("USD", 0L, "e2e-metrics-dst");
+            authed.createTransfer(
                     IdGenerator.idempotencyKey("metrics"),
                     LedgerDataFactory.transfer(src.id(), dst.id(), 100L, "USD", "metrics", "Metric smoke transfer")
             );
@@ -139,9 +140,10 @@ class HealthAndObservabilityE2ETest extends BaseE2ETest {
         StepLogger.param("unknownAccountId", unknownAccountId);
         StepLogger.param("expectedStatus", 404);
 
+        LedgerApiClient authed = client.registerAndAuthenticate("obs-404", "Observability User");
         Response response = StepLogger.step(
                 "When GET /v1/accounts/{unknownId} is requested with custom X-Request-Id",
-                () -> client.getAccountRaw(unknownAccountId, requestId)
+                () -> authed.getAccountRaw(unknownAccountId, requestId)
         );
 
         StepLogger.step("Then 404 ProblemDetail echoes X-Request-Id in header and requestId field", () -> {

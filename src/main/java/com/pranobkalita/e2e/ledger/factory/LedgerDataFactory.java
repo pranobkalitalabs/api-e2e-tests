@@ -3,6 +3,7 @@ package com.pranobkalita.e2e.ledger.factory;
 import com.pranobkalita.e2e.core.util.IdGenerator;
 import com.pranobkalita.e2e.ledger.model.request.CreateAccountRequest;
 import com.pranobkalita.e2e.ledger.model.request.CreateTransferRequest;
+import com.pranobkalita.e2e.ledger.model.request.RegisterRequest;
 
 import java.util.UUID;
 
@@ -11,7 +12,13 @@ import java.util.UUID;
  */
 public final class LedgerDataFactory {
 
+    public static final String DEFAULT_STRONG_PASSWORD = "Str0ng!Pass#2026";
+
     private LedgerDataFactory() {
+    }
+
+    public static RegisterRequest registerUser(String emailPrefix, String fullName) {
+        return new RegisterRequest(IdGenerator.uniqueEmail(emailPrefix), DEFAULT_STRONG_PASSWORD, fullName);
     }
 
     public static CreateAccountRequest account(String currency, long initialBalanceMinor, String refPrefix) {

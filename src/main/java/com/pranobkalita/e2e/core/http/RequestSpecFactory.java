@@ -62,4 +62,20 @@ public final class RequestSpecFactory {
     public static RequestSpecification withRequestId(String requestId) {
         return defaultSpec().header(REQUEST_ID_HEADER, requestId);
     }
+
+    public static RequestSpecification withBearerToken(String accessToken) {
+        RequestSpecification spec = defaultSpec();
+        if (accessToken != null && !accessToken.isBlank()) {
+            spec.header("Authorization", "Bearer " + accessToken);
+        }
+        return spec;
+    }
+
+    public static RequestSpecification withBearerTokenAndRequestId(String accessToken, String requestId) {
+        RequestSpecification spec = withBearerToken(accessToken);
+        if (requestId != null && !requestId.isBlank()) {
+            spec.header(REQUEST_ID_HEADER, requestId);
+        }
+        return spec;
+    }
 }

@@ -5,7 +5,9 @@ import com.pranobkalita.e2e.core.http.RequestSpecFactory;
 import com.pranobkalita.e2e.core.util.IdGenerator;
 import com.pranobkalita.e2e.ledger.client.LedgerApiClient;
 import com.pranobkalita.e2e.ledger.client.LedgerEndpoints;
+import com.pranobkalita.e2e.ledger.factory.LedgerDataFactory;
 import com.pranobkalita.e2e.ledger.model.response.AccountResponse;
+import com.pranobkalita.e2e.ledger.model.response.AuthResponse;
 import io.gatling.javaapi.core.ScenarioBuilder;
 import io.gatling.javaapi.core.Simulation;
 import io.gatling.javaapi.http.HttpProtocolBuilder;
@@ -19,6 +21,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -32,7 +35,7 @@ import static io.gatling.javaapi.http.HttpDsl.http;
 import static io.gatling.javaapi.http.HttpDsl.status;
 
 /**
- * Load simulation exercising transfers, idempotency replays, journal entry reads,
+ * Load simulation exercising authenticated transfers, idempotency replays, journal entry reads,
  * and account balance reads with configurable SLA assertions.
  */
 public class TransferLoadSimulation extends Simulation {
@@ -45,6 +48,7 @@ public class TransferLoadSimulation extends Simulation {
     }
 
     private final List<AccountPair> accountPairs = new CopyOnWriteArrayList<>();
+    private final AtomicReference<String> bearerHeader = new AtomicReference<>();
     private final AtomicInteger pairCursor = new AtomicInteger(0);
 
     private final int loadUsers = Math.max(TestConfig.loadUsers(), 1);
@@ -60,6 +64,7 @@ public class TransferLoadSimulation extends Simulation {
     private final Iterator<Map<String, Object>> transferFeeder = Stream.generate((Supplier<Map<String, Object>>) () -> {
         AccountPair pair = accountPairs.get(Math.floorMod(pairCursor.getAndIncrement(), accountPairs.size()));
         return Map.of(
+                "authHeader", bearerHeader.get(),
                 "sourceAccountId", pair.sourceId().toString(),
                 "destinationAccountId", pair.destinationId().toString(),
                 "idempotencyKey", IdGenerator.idempotencyKey("load-xfer"),
@@ -88,6 +93,7 @@ public class TransferLoadSimulation extends Simulation {
             .exec(
                     http("POST /v1/transfers (new)")
                             .post(LedgerEndpoints.TRANSFERS)
+                            .header("Authorization", "#{authHeader}")
                             .header(LedgerApiClient.IDEMPOTENCY_KEY_HEADER, "#{idempotencyKey}")
                             .header(RequestSpecFactory.REQUEST_ID_HEADER, "#{reqId1}")
                             .body(StringBody(TRANSFER_PAYLOAD))
@@ -98,6 +104,7 @@ public class TransferLoadSimulation extends Simulation {
             .exec(
                     http("POST /v1/transfers (idempotent replay)")
                             .post(LedgerEndpoints.TRANSFERS)
+                            .header("Authorization", "#{authHeader}")
                             .header(LedgerApiClient.IDEMPOTENCY_KEY_HEADER, "#{idempotencyKey}")
                             .header(RequestSpecFactory.REQUEST_ID_HEADER, "#{reqId2}")
                             .body(StringBody(TRANSFER_PAYLOAD))
@@ -108,6 +115,7 @@ public class TransferLoadSimulation extends Simulation {
             .exec(
                     http("GET /v1/journal-entries/{id}")
                             .get("/v1/journal-entries/#{journalEntryId}")
+                            .header("Authorization", "#{authHeader}")
                             .header(RequestSpecFactory.REQUEST_ID_HEADER, "#{reqId3}")
                             .check(status().is(200))
                             .check(jsonPath("$.status").is("POSTED"))
@@ -115,6 +123,7 @@ public class TransferLoadSimulation extends Simulation {
             .exec(
                     http("GET /v1/accounts/{id}")
                             .get("/v1/accounts/#{sourceAccountId}")
+                            .header("Authorization", "#{authHeader}")
                             .header(RequestSpecFactory.REQUEST_ID_HEADER, "#{reqId4}")
                             .check(status().is(200))
                             .check(jsonPath("$.status").is("ACTIVE"))
@@ -135,7 +144,11 @@ public class TransferLoadSimulation extends Simulation {
 
     @Override
     public void before() {
-        LedgerApiClient client = new LedgerApiClient();
+        LedgerApiClient root = new LedgerApiClient();
+        AuthResponse auth = root.register(LedgerDataFactory.registerUser("load-xfer", "Transfer Load User"));
+        bearerHeader.set("Bearer " + auth.accessToken());
+        LedgerApiClient client = root.authenticatedAs(auth.accessToken());
+
         int pairCount = Math.min(Math.max(loadUsers, 4), 20);
         log.info("Seeding {} funded account pairs for TransferLoadSimulation (users={}, duration={}s, p95Sla={}ms)",
                 pairCount, loadUsers, loadDurationSeconds, p95SlaMs);

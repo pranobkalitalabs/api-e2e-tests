@@ -25,6 +25,12 @@ public final class IdGenerator {
         return cleanPrefix(prefix, "ref") + "-" + UUID.randomUUID();
     }
 
+    public static String uniqueEmail(String prefix) {
+        String compactUuid = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String safePrefix = cleanPrefix(prefix, "user").toLowerCase().replaceAll("[^a-z0-9._-]", "-");
+        return safePrefix + "-" + compactUuid + "@e2e.local";
+    }
+
     /**
      * Generates a unique ISO-20022-compatible {@code endToEndId} (max 35 characters).
      */

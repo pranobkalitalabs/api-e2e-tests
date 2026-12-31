@@ -9,6 +9,10 @@ public final class LedgerEndpoints {
     public static final String READINESS = "/actuator/health/readiness";
     public static final String PROMETHEUS = "/actuator/prometheus";
 
+    public static final String AUTH_REGISTER = "/v1/auth/register";
+    public static final String AUTH_LOGIN = "/v1/auth/login";
+    public static final String AUTH_ME = "/v1/auth/me";
+
     public static final String ACCOUNTS = "/v1/accounts";
     public static final String ACCOUNT_BY_ID = "/v1/accounts/{id}";
     public static final String ACCOUNT_STATUS = "/v1/accounts/{id}/status";
