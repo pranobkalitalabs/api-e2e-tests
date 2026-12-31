@@ -31,7 +31,7 @@ src/
     ├── java/com/pranobkalita/e2e/
     │   ├── runner/                              # BaseE2ETest, TestLoggingExtension, TestTags, SmokeTestSuite, FullRegressionSuite
     │   └── ledger/
-    │       ├── functional/                      # HealthAndObservability, AuthAndOwnership (S01-S03), TransferRules (S04-S09), IdempotencyAndConcurrency (S10-S12), StatementAndReversal (S13-S14)
+    │       ├── functional/                      # HealthAndObservability, AuthAndOwnership (S01-S03 + AUTH-07/08), AccountLifecycle (ACC-01..08), TransferRules (S04-S09 + P2P + CoP), IdempotencyAndConcurrency (S10-S12 + PERF-01/02), StatementAndReversal (S13-S14), NotificationsInbox (INBOX-01)
     │       └── load/                            # TransferLoadSimulation, HotAccountContentionSimulation
     └── resources/
         └── junit-platform.properties

@@ -211,4 +211,143 @@ class LedgerIdempotencyAndConcurrencyE2ETest extends BaseE2ETest {
                     .isEqualTo(1_000L);
         });
     }
+
+    @Test
+    @Tag(TestTags.REGRESSION)
+    @Story("E2E-PERF-01 — Parallel Overdraft Contention (10 Threads, Exact 5x201 + 5x422)")
+    @Severity(SeverityLevel.CRITICAL)
+    @DisplayName("E2E-PERF-01 — 10 concurrent 100-minor debits against 500-minor account yield exact 5x201, 5x422, zero 5xx, final balance 0")
+    @Description("Given an account funded with 500 minor units, when 10 concurrent threads each fire POST /v1/transfers of 100 minor, "
+            + "then exactly 5 return 201 Created, exactly 5 return 422 INSUFFICIENT_FUNDS, zero 5xx/deadlocks occur, and final balance is 0.")
+    void e2ePerf01_parallelOverdraftContentionExact5of10() throws Exception {
+        int threads = 10;
+        long transferAmount = 100L;
+        long initialBalance = 500L;
+        StepLogger.param("concurrentThreads", threads);
+        StepLogger.param("initialBalanceMinor", initialBalance);
+        StepLogger.param("transferAmountMinor", transferAmount);
+
+        LedgerApiClient user = rootClient.registerAndAuthenticate("perf01", "PERF01 User");
+        AccountResponse source = user.createAccount("USD", initialBalance, "perf01-src");
+        AccountResponse dest = user.createAccount("USD", 0L, "perf01-dst");
+
+        List<Response> responses = StepLogger.step(
+                "When 10 concurrent threads each debit 100 USD from a 500 USD account",
+                () -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(threads);
+                    CountDownLatch ready = new CountDownLatch(threads);
+                    CountDownLatch go = new CountDownLatch(1);
+                    List<Future<Response>> futures = new ArrayList<>();
+                    try {
+                        for (int i = 0; i < threads; i++) {
+                            final int idx = i;
+                            futures.add(pool.submit(() -> {
+                                ready.countDown();
+                                go.await(5, TimeUnit.SECONDS);
+                                CreateTransferRequest req = LedgerDataFactory.transfer(
+                                        source.id(), dest.id(), transferAmount, "USD", "p01-" + idx, "Contention #" + idx
+                                );
+                                return user.createTransferRaw(IdGenerator.idempotencyKey("p01-" + idx), req);
+                            }));
+                        }
+                        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                        go.countDown();
+                        List<Response> collected = new ArrayList<>(threads);
+                        for (Future<Response> f : futures) {
+                            collected.add(f.get(20, TimeUnit.SECONDS));
+                        }
+                        return collected;
+                    } finally {
+                        pool.shutdownNow();
+                    }
+                }
+        );
+
+        StepLogger.step("Then exactly 5 return 201, 5 return 422 INSUFFICIENT_FUNDS, zero 5xx, and final balances are 0 / 500", () -> {
+            long okCount = responses.stream().filter(r -> r.statusCode() == 201).count();
+            long insuffCount = responses.stream().filter(r -> r.statusCode() == 422).count();
+            long serverErrCount = responses.stream().filter(r -> r.statusCode() >= 500).count();
+
+            assertThat(serverErrCount).as("Expected zero 5xx/deadlock errors under contention").isZero();
+            assertThat(okCount).as("Expected exactly 5 transfers to succeed (201)").isEqualTo(5L);
+            assertThat(insuffCount).as("Expected exactly 5 transfers to fail with 422 INSUFFICIENT_FUNDS").isEqualTo(5L);
+            assertThat(user.getAccount(source.id()).balanceMinor())
+                    .as("Expected final source balance to be exactly 0 (no overdraft)")
+                    .isEqualTo(0L);
+            assertThat(user.getAccount(dest.id()).balanceMinor())
+                    .as("Expected final destination balance to be exactly 500")
+                    .isEqualTo(500L);
+        });
+    }
+
+    @Test
+    @Tag(TestTags.REGRESSION)
+    @Story("E2E-PERF-02 — Bidirectional Deadlock Prevention (A <-> B, 10 Threads)")
+    @Severity(SeverityLevel.CRITICAL)
+    @DisplayName("E2E-PERF-02 — Simultaneous A -> B and B -> A transfers across 10 threads produce zero deadlocks and conserve funds")
+    @Description("Given two funded USD accounts A (10,000) and B (10,000), when 10 concurrent threads simultaneously post "
+            + "5 A -> B transfers (100 each) and 5 B -> A transfers (100 each), "
+            + "then zero DB deadlocks (5xx) occur, all 10 succeed with 201, and net balances reconcile (balanceA + balanceB == 20,000).")
+    void e2ePerf02_bidirectionalDeadlockPrevention10Threads() throws Exception {
+        int threads = 10;
+        long initialEach = 10_000L;
+        long transferAmount = 100L;
+        StepLogger.param("concurrentThreads", threads);
+        StepLogger.param("initialEachMinor", initialEach);
+
+        LedgerApiClient user = rootClient.registerAndAuthenticate("perf02", "PERF02 User");
+        AccountResponse accountA = user.createAccount("USD", initialEach, "perf02-a");
+        AccountResponse accountB = user.createAccount("USD", initialEach, "perf02-b");
+
+        List<Response> responses = StepLogger.step(
+                "When 5 threads transfer A -> B and 5 threads transfer B -> A simultaneously",
+                () -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(threads);
+                    CountDownLatch ready = new CountDownLatch(threads);
+                    CountDownLatch go = new CountDownLatch(1);
+                    List<Future<Response>> futures = new ArrayList<>();
+                    try {
+                        for (int i = 0; i < threads; i++) {
+                            final int idx = i;
+                            final boolean aToB = (idx % 2 == 0);
+                            futures.add(pool.submit(() -> {
+                                ready.countDown();
+                                go.await(5, TimeUnit.SECONDS);
+                                UUID src = aToB ? accountA.id() : accountB.id();
+                                UUID dst = aToB ? accountB.id() : accountA.id();
+                                CreateTransferRequest req = LedgerDataFactory.transfer(
+                                        src, dst, transferAmount, "USD", "p02-" + idx,
+                                        aToB ? "A->B #" + idx : "B->A #" + idx
+                                );
+                                return user.createTransferRaw(IdGenerator.idempotencyKey("p02-" + idx), req);
+                            }));
+                        }
+                        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                        go.countDown();
+                        List<Response> collected = new ArrayList<>(threads);
+                        for (Future<Response> f : futures) {
+                            collected.add(f.get(20, TimeUnit.SECONDS));
+                        }
+                        return collected;
+                    } finally {
+                        pool.shutdownNow();
+                    }
+                }
+        );
+
+        StepLogger.step("Then all 10 succeed with 201 (zero deadlocks/5xx) and net balances reconcile to 10,000 / 10,000", () -> {
+            List<Integer> codes = responses.stream().map(Response::statusCode).toList();
+            assertThat(codes)
+                    .as("Expected all 10 bidirectional transfers to return 201 with zero deadlocks/5xx")
+                    .allMatch(c -> c == 201);
+
+            long finalA = user.getAccount(accountA.id()).balanceMinor();
+            long finalB = user.getAccount(accountB.id()).balanceMinor();
+            assertThat(finalA + finalB)
+                    .as("Expected strict conservation of funds (balanceA + balanceB == 20,000)")
+                    .isEqualTo(initialEach * 2);
+            assertThat(finalA).as("Expected symmetric 5x100 A->B and 5x100 B->A to leave A at 10,000").isEqualTo(initialEach);
+            assertThat(finalB).as("Expected symmetric 5x100 A->B and 5x100 B->A to leave B at 10,000").isEqualTo(initialEach);
+        });
+    }
 }

@@ -9,7 +9,12 @@ import java.util.UUID;
 public record UserProfileResponse(
         UUID id,
         String email,
+        String username,
         String fullName,
+        String dateOfBirth,
+        String nationality,
+        String kycStatus,
+        Instant kycVerifiedAt,
         String provider,
         String role,
         Instant createdAt

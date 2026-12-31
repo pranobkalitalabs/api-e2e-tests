@@ -21,6 +21,10 @@ public final class LedgerDataFactory {
         return new RegisterRequest(IdGenerator.uniqueEmail(emailPrefix), DEFAULT_STRONG_PASSWORD, fullName);
     }
 
+    public static RegisterRequest registerUserWithUsername(String emailPrefix, String fullName, String username) {
+        return new RegisterRequest(IdGenerator.uniqueEmail(emailPrefix), DEFAULT_STRONG_PASSWORD, fullName, username);
+    }
+
     public static CreateAccountRequest account(String currency, long initialBalanceMinor, String refPrefix) {
         return new CreateAccountRequest(currency, initialBalanceMinor, IdGenerator.externalRef(refPrefix));
     }
@@ -37,6 +41,25 @@ public final class LedgerDataFactory {
                 IdGenerator.endToEndId(e2ePrefix),
                 sourceAccountId,
                 destinationAccountId,
+                amountMinor,
+                currency,
+                description
+        );
+    }
+
+    public static CreateTransferRequest transferByAccountNumber(
+            UUID sourceAccountId,
+            String destinationAccountNumber,
+            long amountMinor,
+            String currency,
+            String e2ePrefix,
+            String description
+    ) {
+        return new CreateTransferRequest(
+                IdGenerator.endToEndId(e2ePrefix),
+                sourceAccountId,
+                null,
+                destinationAccountNumber,
                 amountMinor,
                 currency,
                 description

@@ -6,7 +6,10 @@ import com.pranobkalita.e2e.core.util.IdGenerator;
 import com.pranobkalita.e2e.ledger.client.LedgerApiClient;
 import com.pranobkalita.e2e.ledger.factory.LedgerDataFactory;
 import com.pranobkalita.e2e.ledger.model.request.CreateTransferRequest;
+import com.pranobkalita.e2e.ledger.model.response.AccountLookupResponse;
 import com.pranobkalita.e2e.ledger.model.response.AccountResponse;
+import com.pranobkalita.e2e.ledger.model.response.NotificationInboxResponse;
+import com.pranobkalita.e2e.ledger.model.response.PagedPostingsResponse;
 import com.pranobkalita.e2e.ledger.model.response.PostingResponse;
 import com.pranobkalita.e2e.ledger.model.response.TransferResponse;
 import com.pranobkalita.e2e.runner.BaseE2ETest;
@@ -258,17 +261,36 @@ class LedgerTransferRulesE2ETest extends BaseE2ETest {
         AccountResponse source = user.createAccount("USD", 5_000L, "s09-src");
         AccountResponse dest = user.createAccount("USD", 0L, "s09-dst");
 
-        StepLogger.step("When POST /v1/transfers omits Idempotency-Key -> Expect 400 Bad Request", () -> {
+        StepLogger.step("When POST /v1/transfers omits or passes blank Idempotency-Key or amountMinor <= 0 -> Expect 400 Bad Request", () -> {
             CreateTransferRequest req = LedgerDataFactory.transfer(
                     source.id(), dest.id(), 100L, "USD", "s09-nokey", "Missing Idempotency-Key"
             );
-            Response res = user.createTransferRaw(null, req);
-            assertThat(res.statusCode())
+            Response missingKeyRes = user.createTransferRaw(null, req);
+            assertThat(missingKeyRes.statusCode())
                     .as("Expected HTTP 400 Bad Request when Idempotency-Key header is missing")
                     .isEqualTo(400);
-            assertThat(res.as(ProblemDetailResponse.class).requestId())
+            assertThat(missingKeyRes.as(ProblemDetailResponse.class).requestId())
                     .as("Expected non-blank ProblemDetail.requestId on 400 response")
                     .isNotBlank();
+
+            Response blankKeyRes = user.createTransferRaw("   ", req);
+            assertThat(blankKeyRes.statusCode())
+                    .as("Expected HTTP 400 Bad Request when Idempotency-Key header is blank")
+                    .isEqualTo(400);
+
+            CreateTransferRequest zeroAmountReq = LedgerDataFactory.transfer(
+                    source.id(), dest.id(), 0L, "USD", "s09-zero", "Zero amount"
+            );
+            assertThat(user.createTransferRaw(IdGenerator.idempotencyKey("s09-zero"), zeroAmountReq).statusCode())
+                    .as("Expected HTTP 400 Bad Request when amountMinor == 0")
+                    .isEqualTo(400);
+
+            CreateTransferRequest negativeAmountReq = LedgerDataFactory.transfer(
+                    source.id(), dest.id(), -100L, "USD", "s09-neg", "Negative amount"
+            );
+            assertThat(user.createTransferRaw(IdGenerator.idempotencyKey("s09-neg"), negativeAmountReq).statusCode())
+                    .as("Expected HTTP 400 Bad Request when amountMinor < 0")
+                    .isEqualTo(400);
         });
 
         StepLogger.step("When GET /v1/accounts/{randomUuid} -> Expect 404 Not Found", () -> {
@@ -292,6 +314,112 @@ class LedgerTransferRulesE2ETest extends BaseE2ETest {
             assertThat(res.as(ProblemDetailResponse.class).requestId())
                     .as("Expected non-blank ProblemDetail.requestId on 404 transfer")
                     .isNotBlank();
+        });
+    }
+
+    @Test
+    @Tag(TestTags.SMOKE)
+    @Tag(TestTags.REGRESSION)
+    @Story("E2E-TXN-02 — Cross-User External P2P Transfer via 8-Digit UK Account Number (201)")
+    @Severity(SeverityLevel.CRITICAL)
+    @DisplayName("E2E-TXN-02 — User A transfers £75.00 to User B via 8-digit UK accountNumber -> 201, mirrored postings, TRANSFER_OUT & TRANSFER_IN notifications")
+    @Description("Given User A with a funded GBP account (145,000) and User B with a GBP account (55,000) having an 8-digit UK accountNumber, "
+            + "when User A posts a 7,500 minor transfer targeting User B's destinationAccountNumber, "
+            + "then API returns 201 Created, balances update to 137,500 / 62,500, both statements show mirrored DEBIT/CREDIT postings with identical endToEndId, "
+            + "User A receives an unread TRANSFER_OUT notification, and User B receives an unread TRANSFER_IN notification.")
+    void e2eTxn02_p2pTransferToExternalAccountUuid201() {
+        StepLogger.param("transferAmountMinor", 7_500L);
+        StepLogger.param("currency", "GBP");
+
+        LedgerApiClient userA = rootClient.registerAndAuthenticate("txn02-a", "P2P Sender");
+        LedgerApiClient userB = rootClient.registerAndAuthenticate("txn02-b", "P2P Recipient");
+
+        AccountResponse senderAcc = StepLogger.step(
+                "Given User A owns GBP account (145,000) and User B owns GBP account (55,000) with 8-digit UK accountNumber",
+                () -> userA.createAccount("GBP", 145_000L, "txn02-sender")
+        );
+        AccountResponse recipientAcc = userB.createAccount("GBP", 55_000L, "txn02-recipient");
+        assertThat(recipientAcc.accountNumber())
+                .as("Expected 8-digit UK accountNumber on recipient account")
+                .matches("^[0-9]{8}$");
+
+        CreateTransferRequest p2pReq = LedgerDataFactory.transferByAccountNumber(
+                senderAcc.id(), recipientAcc.accountNumber(), 7_500L, "GBP", "txn02-p2p", "P2P Rent"
+        );
+
+        Response res = StepLogger.step(
+                "When User A posts a £75.00 P2P transfer using User B's 8-digit accountNumber",
+                () -> userA.createTransferRaw(IdGenerator.idempotencyKey("txn02-p2p"), p2pReq)
+        );
+
+        StepLogger.step("Then 201 POSTED, balances update to 137,500 / 62,500, mirrored statements share endToEndId, and notifications fire", () -> {
+            assertThat(res.statusCode()).as("Expected HTTP 201 Created for 8-digit P2P transfer").isEqualTo(201);
+            assertThat(userA.getAccount(senderAcc.id()).balanceMinor())
+                    .as("Expected User A debited from 145,000 to 137,500")
+                    .isEqualTo(137_500L);
+            assertThat(userB.getAccount(recipientAcc.id()).balanceMinor())
+                    .as("Expected User B credited from 55,000 to 62,500")
+                    .isEqualTo(62_500L);
+
+            PagedPostingsResponse senderStmt = userA.getAccountPostings(senderAcc.id(), 0, 5);
+            PagedPostingsResponse recipientStmt = userB.getAccountPostings(recipientAcc.id(), 0, 5);
+            assertThat(senderStmt.postings().get(0).direction()).as("Expected DEBIT on sender statement").isEqualTo("DEBIT");
+            assertThat(recipientStmt.postings().get(0).direction()).as("Expected CREDIT on recipient statement").isEqualTo("CREDIT");
+            assertThat(senderStmt.postings().get(0).endToEndId())
+                    .as("Expected sender and recipient mirrored postings to share identical endToEndId")
+                    .isEqualTo(p2pReq.endToEndId())
+                    .isEqualTo(recipientStmt.postings().get(0).endToEndId());
+
+            NotificationInboxResponse senderInbox = userA.getInbox("NOTIFICATION");
+            assertThat(senderInbox.unreadNotifications()).as("Expected unread TRANSFER_OUT notification for sender").isGreaterThanOrEqualTo(1);
+            assertThat(senderInbox.items())
+                    .as("Expected TRANSFER_OUT notification in sender inbox")
+                    .anyMatch(n -> "TRANSFER_OUT".equals(n.category()) && !n.read());
+
+            NotificationInboxResponse recipientInbox = userB.getInbox("NOTIFICATION");
+            assertThat(recipientInbox.unreadNotifications()).as("Expected unread TRANSFER_IN notification for recipient").isGreaterThanOrEqualTo(1);
+            assertThat(recipientInbox.items())
+                    .as("Expected TRANSFER_IN notification in recipient inbox")
+                    .anyMatch(n -> "TRANSFER_IN".equals(n.category()) && !n.read());
+        });
+    }
+
+    @Test
+    @Tag(TestTags.SMOKE)
+    @Tag(TestTags.REGRESSION)
+    @Story("E2E-TXN-09 — Confirmation of Payee (CoP) Lookup & Privacy Guard")
+    @Severity(SeverityLevel.CRITICAL)
+    @DisplayName("E2E-TXN-09 — GET /v1/accounts/lookup returns holderName/currency/status without leaking balance/email; unknown returns 404")
+    @Description("Given User B owns a GBP account with an 8-digit accountNumber, when User A calls GET /v1/accounts/lookup?accountNumber={num}, "
+            + "then API returns 200 OK with accountNumber, holderName, currency, and status — and NEVER exposes balanceMinor or email. "
+            + "Calling lookup with an unknown 8-digit number (99999999) returns 404 Not Found.")
+    void e2eTxn09_confirmationOfPayeeLookupAndPrivacyGuard() {
+        LedgerApiClient userA = rootClient.registerAndAuthenticate("cop-a", "CoP Caller");
+        LedgerApiClient userB = rootClient.registerAndAuthenticate("cop-b", "Bob Patel CoP");
+        AccountResponse bobGbp = userB.createAccount("GBP", 55_000L, "cop-bob-gbp");
+
+        StepLogger.step("When User A looks up Bob's 8-digit accountNumber -> Expect 200 with holderName/currency/status and zero balance/email leakage", () -> {
+            Response raw = userA.lookupAccountRaw(bobGbp.accountNumber());
+            assertThat(raw.statusCode()).as("Expected HTTP 200 OK from CoP lookup").isEqualTo(200);
+
+            String rawBody = raw.body().asString();
+            assertThat(rawBody)
+                    .as("CoP response MUST NEVER leak balanceMinor or email")
+                    .doesNotContain("balanceMinor")
+                    .doesNotContain("email");
+
+            AccountLookupResponse lookup = raw.as(AccountLookupResponse.class);
+            assertThat(lookup.accountNumber()).as("Expected matching accountNumber").isEqualTo(bobGbp.accountNumber());
+            assertThat(lookup.holderName()).as("Expected holderName='Bob Patel CoP'").isEqualTo("Bob Patel CoP");
+            assertThat(lookup.currency()).as("Expected currency='GBP'").isEqualTo("GBP");
+            assertThat(lookup.status()).as("Expected status='ACTIVE'").isEqualTo("ACTIVE");
+        });
+
+        StepLogger.step("When User A looks up unknown accountNumber 99999999 -> Expect 404 Not Found", () -> {
+            Response notFound = userA.lookupAccountRaw("99999999");
+            assertThat(notFound.statusCode())
+                    .as("Expected HTTP 404 Not Found for unknown 8-digit account number")
+                    .isEqualTo(404);
         });
     }
 

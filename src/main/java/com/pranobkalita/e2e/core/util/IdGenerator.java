@@ -32,6 +32,16 @@ public final class IdGenerator {
     }
 
     /**
+     * Generates a unique username matching {@code ^[a-zA-Z0-9._-]{3,30}$}.
+     */
+    public static String uniqueUsername(String prefix) {
+        String compactUuid = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String safePrefix = cleanPrefix(prefix, "usr").toLowerCase().replaceAll("[^a-z0-9._-]", "");
+        int maxPrefixLen = Math.min(safePrefix.length(), 15);
+        return safePrefix.substring(0, maxPrefixLen) + "." + compactUuid;
+    }
+
+    /**
      * Generates a unique ISO-20022-compatible {@code endToEndId} (max 35 characters).
      */
     public static String endToEndId(String prefix) {

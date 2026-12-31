@@ -10,6 +10,7 @@ import java.util.UUID;
 public record PostingResponse(
         @JsonAlias({"id", "postingId"}) UUID id,
         UUID accountId,
+        String endToEndId,
         @JsonAlias({"direction", "type"}) String direction,
         long amountMinor,
         String currency,

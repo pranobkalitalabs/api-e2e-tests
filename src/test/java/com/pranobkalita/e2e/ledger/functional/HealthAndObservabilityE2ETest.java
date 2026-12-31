@@ -64,6 +64,34 @@ class HealthAndObservabilityE2ETest extends BaseE2ETest {
 
     @Test
     @Tag(TestTags.SMOKE)
+    @Story("Liveness probe")
+    @Severity(SeverityLevel.BLOCKER)
+    @DisplayName("GET /actuator/health/liveness returns 200 UP")
+    @Description("Given a running ledger-api instance, when GET /actuator/health/liveness is called, "
+            + "then the API returns HTTP 200 with status=UP and a non-blank X-Request-Id header.")
+    void livenessEndpointIsUp() {
+        StepLogger.param("expectedStatus", 200);
+
+        Response response = StepLogger.step(
+                "When GET /actuator/health/liveness is requested",
+                client::getLiveness
+        );
+
+        StepLogger.step("Then liveness probe reports 200 UP with X-Request-Id", () -> {
+            assertThat(response.statusCode())
+                    .as("Expected HTTP 200 OK from /actuator/health/liveness")
+                    .isEqualTo(200);
+            assertThat(response.jsonPath().getString("status"))
+                    .as("Expected liveness status to be UP")
+                    .isEqualTo("UP");
+            assertThat(response.header(RequestSpecFactory.REQUEST_ID_HEADER))
+                    .as("Expected non-blank X-Request-Id header on liveness response")
+                    .isNotBlank();
+        });
+    }
+
+    @Test
+    @Tag(TestTags.SMOKE)
     @Story("Readiness probe")
     @Severity(SeverityLevel.BLOCKER)
     @DisplayName("GET /actuator/health/readiness returns 200 UP")

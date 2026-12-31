@@ -6,19 +6,27 @@ import com.pranobkalita.e2e.ledger.model.request.CreateAccountRequest;
 import com.pranobkalita.e2e.ledger.model.request.CreateTransferRequest;
 import com.pranobkalita.e2e.ledger.model.request.LoginRequest;
 import com.pranobkalita.e2e.ledger.model.request.RegisterRequest;
+import com.pranobkalita.e2e.ledger.model.request.RenameAccountRequest;
 import com.pranobkalita.e2e.ledger.model.request.ReverseJournalEntryRequest;
 import com.pranobkalita.e2e.ledger.model.request.UpdateAccountStatusRequest;
+import com.pranobkalita.e2e.ledger.model.request.UpdateProfileRequest;
+import com.pranobkalita.e2e.ledger.model.response.AccountLookupResponse;
 import com.pranobkalita.e2e.ledger.model.response.AccountResponse;
 import com.pranobkalita.e2e.ledger.model.response.AuthResponse;
 import com.pranobkalita.e2e.ledger.model.response.JournalEntryResponse;
+import com.pranobkalita.e2e.ledger.model.response.NotificationInboxResponse;
+import com.pranobkalita.e2e.ledger.model.response.NotificationResponse;
 import com.pranobkalita.e2e.ledger.model.response.PagedPostingsResponse;
 import com.pranobkalita.e2e.ledger.model.response.TransferResponse;
 import com.pranobkalita.e2e.ledger.model.response.UserProfileResponse;
+import com.pranobkalita.e2e.ledger.model.response.UsernameAvailabilityResponse;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
@@ -77,6 +85,10 @@ public final class LedgerApiClient {
         return given().spec(spec(requestId)).when().get(LedgerEndpoints.HEALTH);
     }
 
+    public Response getLiveness() {
+        return given().spec(spec()).when().get(LedgerEndpoints.LIVENESS);
+    }
+
     public Response getReadiness() {
         return given().spec(spec()).when().get(LedgerEndpoints.READINESS);
     }
@@ -133,6 +145,53 @@ public final class LedgerApiClient {
                 .as(UserProfileResponse.class);
     }
 
+    public Response checkUsernameAvailableRaw(String username) {
+        return given()
+                .spec(RequestSpecFactory.defaultSpec())
+                .queryParam("username", username)
+                .when()
+                .get(LedgerEndpoints.AUTH_USERNAME_AVAILABLE);
+    }
+
+    public UsernameAvailabilityResponse checkUsernameAvailable(String username) {
+        return checkUsernameAvailableRaw(username)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(UsernameAvailabilityResponse.class);
+    }
+
+    public Response updateProfileRaw(UpdateProfileRequest request) {
+        return given()
+                .spec(spec())
+                .body(request)
+                .when()
+                .patch(LedgerEndpoints.AUTH_ME);
+    }
+
+    public UserProfileResponse updateProfile(UpdateProfileRequest request) {
+        return updateProfileRaw(request)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(UserProfileResponse.class);
+    }
+
+    public Response verifyKycRaw() {
+        return given()
+                .spec(spec())
+                .when()
+                .post(LedgerEndpoints.AUTH_ME_KYC);
+    }
+
+    public UserProfileResponse verifyKyc() {
+        return verifyKycRaw()
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(UserProfileResponse.class);
+    }
+
     // ---- Accounts ----
 
     public Response listAccountsRaw() {
@@ -141,6 +200,23 @@ public final class LedgerApiClient {
 
     public Response listAccountsRaw(String requestId) {
         return given().spec(spec(requestId)).when().get(LedgerEndpoints.ACCOUNTS);
+    }
+
+    public Response listAccountsRaw(boolean includeClosed) {
+        return given()
+                .spec(spec())
+                .queryParam("includeClosed", includeClosed)
+                .when()
+                .get(LedgerEndpoints.ACCOUNTS);
+    }
+
+    public List<AccountResponse> listAccounts(boolean includeClosed) {
+        AccountResponse[] accounts = listAccountsRaw(includeClosed)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(AccountResponse[].class);
+        return Arrays.asList(accounts);
     }
 
     public Response createAccountRaw(CreateAccountRequest request) {
@@ -192,6 +268,53 @@ public final class LedgerApiClient {
                 .statusCode(200)
                 .extract()
                 .as(AccountResponse.class);
+    }
+
+    public Response renameAccountRaw(UUID accountId, String newExternalRef) {
+        return given()
+                .spec(spec())
+                .body(new RenameAccountRequest(newExternalRef))
+                .when()
+                .patch(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
+    }
+
+    public AccountResponse renameAccount(UUID accountId, String newExternalRef) {
+        return renameAccountRaw(accountId, newExternalRef)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(AccountResponse.class);
+    }
+
+    public Response closeAccountRaw(UUID accountId) {
+        return given()
+                .spec(spec())
+                .when()
+                .delete(LedgerEndpoints.ACCOUNT_BY_ID, accountId);
+    }
+
+    public AccountResponse closeAccount(UUID accountId) {
+        return closeAccountRaw(accountId)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(AccountResponse.class);
+    }
+
+    public Response lookupAccountRaw(String accountNumber) {
+        return given()
+                .spec(spec())
+                .queryParam("accountNumber", accountNumber)
+                .when()
+                .get(LedgerEndpoints.ACCOUNT_LOOKUP);
+    }
+
+    public AccountLookupResponse lookupAccount(String accountNumber) {
+        return lookupAccountRaw(accountNumber)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(AccountLookupResponse.class);
     }
 
     public Response getAccountPostingsRaw(UUID accountId, int page, int size) {
@@ -261,5 +384,58 @@ public final class LedgerApiClient {
                 .statusCode(201)
                 .extract()
                 .as(JournalEntryResponse.class);
+    }
+
+    // ---- Notifications & System Messages ----
+
+    public Response getInboxRaw(String kind) {
+        RequestSpecification reqSpec = given().spec(spec());
+        if (kind != null && !kind.isBlank()) {
+            reqSpec.queryParam("kind", kind);
+        }
+        return reqSpec.when().get(LedgerEndpoints.NOTIFICATIONS);
+    }
+
+    public NotificationInboxResponse getInbox() {
+        return getInboxRaw(null)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(NotificationInboxResponse.class);
+    }
+
+    public NotificationInboxResponse getInbox(String kind) {
+        return getInboxRaw(kind)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(NotificationInboxResponse.class);
+    }
+
+    public Response markNotificationReadRaw(UUID notificationId) {
+        return given()
+                .spec(spec())
+                .when()
+                .patch(LedgerEndpoints.NOTIFICATION_MARK_READ, notificationId);
+    }
+
+    public NotificationResponse markNotificationRead(UUID notificationId) {
+        return markNotificationReadRaw(notificationId)
+                .then()
+                .statusCode(200)
+                .extract()
+                .as(NotificationResponse.class);
+    }
+
+    public Response markAllNotificationsReadRaw(String kind) {
+        RequestSpecification reqSpec = given().spec(spec());
+        if (kind != null && !kind.isBlank()) {
+            reqSpec.queryParam("kind", kind);
+        }
+        return reqSpec.when().patch(LedgerEndpoints.NOTIFICATIONS_READ_ALL);
+    }
+
+    public void markAllNotificationsRead(String kind) {
+        markAllNotificationsReadRaw(kind).then().statusCode(204);
     }
 }
